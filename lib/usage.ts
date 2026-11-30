@@ -37,20 +37,40 @@ export async function logUsage(opts: {
   }
 }
 
+/** Same Sim usage endpoint Video Gen uses for video — Ad Gen posts Fal image jobs here. */
+const DEFAULT_ARENA_USAGE_URL = 'https://agent.thearena.ai/api/usage/ad-agent';
+
 /**
  * Reports a finished Fal request to Sim so the real Fal price and the 1.5x
- * block cost are written to usage_log. No key is stored in source.
- * A missing env or a failed report never fails the ad.
+ * block cost are written to usage_log. Called on every new / regenerated image.
+ * A missing key or a failed report never fails the ad.
  */
 export async function reportFalUsage(opts: { email: string; endpointId: string; requestId: string }): Promise<void> {
-  const url = process.env.ARENA_USAGE_URL?.trim();
-  const apiKey = process.env.ARENA_USAGE_API_KEY?.trim();
-  if (!url || !apiKey || opts.endpointId.trim() === '' || opts.requestId.trim() === '') return;
+  const url = process.env.ARENA_USAGE_URL?.trim() || DEFAULT_ARENA_USAGE_URL;
+  const apiKey =
+    process.env.ARENA_USAGE_API_KEY?.trim() ||
+    process.env.ARENA_ACCESS_CHECK_API_KEY?.trim() ||
+    '';
+  const email = opts.email.trim();
+  const endpointId = opts.endpointId.trim();
+  const requestId = opts.requestId.trim();
+  if (!email || !endpointId || !requestId) {
+    console.error('[usage] Arena report skipped: missing email, endpointId, or requestId', {
+      email: Boolean(email),
+      endpointId: Boolean(endpointId),
+      requestId: Boolean(requestId),
+    });
+    return;
+  }
+  if (!apiKey) {
+    console.error('[usage] Arena report skipped: ARENA_USAGE_API_KEY is missing');
+    return;
+  }
   try {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
-      body: JSON.stringify({ email: opts.email, endpointId: opts.endpointId, requestId: opts.requestId }),
+      body: JSON.stringify({ email, endpointId, requestId }),
       cache: 'no-store',
     });
     if (!res.ok) console.error(`[usage] Arena report failed: HTTP ${res.status}`);
