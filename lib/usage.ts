@@ -51,8 +51,9 @@ export async function reportFalUsage(opts: { email: string; endpointId: string; 
     process.env.ARENA_USAGE_API_KEY?.trim() ||
     process.env.ARENA_ACCESS_CHECK_API_KEY?.trim() ||
     '';
-  // Same Generic Agents workspace as Arena Usage settings / ARENA_AD_WORKSPACE_ID on Vercel.
+  // From Vercel env — Sim also resolves these from the Ad Creative chat if omitted.
   const workspaceId = process.env.ARENA_AD_WORKSPACE_ID?.trim() || '';
+  const workflowId = process.env.ARENA_AD_WORKFLOW_ID?.trim() || '';
   const email = opts.email.trim();
   const endpointId = opts.endpointId.trim();
   const requestId = opts.requestId.trim();
@@ -77,6 +78,7 @@ export async function reportFalUsage(opts: { email: string; endpointId: string; 
         endpointId,
         requestId,
         ...(workspaceId ? { workspaceId } : {}),
+        ...(workflowId ? { workflowId } : {}),
       }),
       cache: 'no-store',
     });
