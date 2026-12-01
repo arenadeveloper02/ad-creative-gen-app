@@ -103,14 +103,9 @@ export default function ProjectsHome({ projects }: { projects: ProjectListItem[]
           </h1>
           <p className="hero-sub">Brief, platform, then a generated ad you can refine and download. Each ad stays on your Arena account.</p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Link href="/settings" className="btn ghost">
-            Usage
-          </Link>
-          <Link href="/project/new" className="btn">
-            Create Ad
-          </Link>
-        </div>
+        <Link href="/project/new" className="btn">
+          Create Ad
+        </Link>
       </div>
 
       {items.length > 0 && (
