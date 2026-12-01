@@ -4,7 +4,7 @@ import { currentOwnerEmail } from '@/lib/arena-email';
 import { draftVersion, type CopyInput, type VersionDraft } from '@/lib/copy';
 import type { WrittenLine } from '@/lib/write-copy';
 import { falConfigError } from '@/lib/fal';
-import { generateVersionImage } from '@/lib/generate-image';
+import { generateVersionImage, imageGenerationConfigError } from '@/lib/generate-image';
 import { writeAdCopy } from '@/lib/write-copy';
 import { cleanText, isId } from '@/lib/guard';
 import { isRecord } from '@/lib/json';
@@ -78,7 +78,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const draft = resolved.drafts[0];
     await prisma.adVersion.update({ where: { id: version.id }, data: { headline: draft.headline, sub: draft.sub, primary: draft.primary } });
   } else if (mode === 'image') {
-    const cfg = falConfigError();
+    const cfg = imageGenerationConfigError();
     if (cfg) return NextResponse.json({ error: cfg }, { status: 500 });
     if (!isId(body.versionId)) return NextResponse.json({ error: 'Version not found.' }, { status: 404 });
     const version = project.versions.find((item) => item.id === body.versionId);
@@ -181,7 +181,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const result = await generateVersionImage({ project, version: targets[0], ownerEmail: email, editPrompt, directed, referenceAssetId });
     if (!result.ok) return NextResponse.json({ error: result.error ?? 'Image generation failed.' }, { status: 502 });
   } else if (mode === 'refresh') {
-    const cfg = falConfigError();
+    const cfg = imageGenerationConfigError();
     if (cfg) return NextResponse.json({ error: cfg }, { status: 500 });
     const keep = project.versions.filter((item) => item.position < 2);
     if (keep.length === 0) return NextResponse.json({ error: 'Generate the ad before refreshing the images.' }, { status: 400 });
@@ -204,7 +204,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ error: failed.error ?? 'Image generation failed.' }, { status: 502 });
     }
   } else if (mode === 'append') {
-    const cfg = falConfigError();
+    const cfg = imageGenerationConfigError();
     if (cfg) return NextResponse.json({ error: cfg }, { status: 500 });
     const room = MAX_VERSIONS - project.versions.length;
     if (room < 1) {
@@ -292,7 +292,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ error: failed.error ?? 'Image generation failed.' }, { status: 502 });
     }
   } else {
-    const cfg = falConfigError();
+    const cfg = imageGenerationConfigError();
     if (cfg) return NextResponse.json({ error: cfg }, { status: 500 });
     let drafts: VersionDraft[];
     if (input.copySource === 'ai') {
