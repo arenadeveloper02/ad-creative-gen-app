@@ -5,7 +5,6 @@ import { buildImageJob, canonicalImageModel, canonicalImageResolution, modelLabe
 import { parseRenderAssetIds } from '@/lib/guard';
 import { buildImagePrompt } from '@/lib/image-prompt';
 import { isRecord } from '@/lib/json';
-import { executeAdGeneratorImage, simImageConfigured } from '@/lib/sim-image';
 import { logUsage, reportFalUsage } from '@/lib/usage';
 import type { Layout } from '@/lib/platforms';
 
@@ -85,17 +84,11 @@ export interface GenerateImageResult {
   error: string | null;
 }
 
-/** True when either Sim Ad Generator execute or Fal can create images. */
-export function imageGenerationConfigured(): boolean {
-  return simImageConfigured() || falKey() !== '';
-}
-
-export function imageGenerationConfigError(): string | null {
-  if (imageGenerationConfigured()) return null;
-  return 'Image generation is not configured. Set ARENA_AD_WORKFLOW_ID + API key, or FAL_KEY.';
-}
-
-/** Generates one image for a version. Prefers Sim workflow execute (By Workflow billing); Fal is fallback only. */
+/**
+ * Generates one Fal image for a version (same path as Video Gen).
+ * After Fal finishes, posts to Sim /api/usage/ad-agent so Fal cost × 1.5 is
+ * written to usage_log and remaining credits update.
+ */
 export async function generateVersionImage(opts: {
   project: AdProject & { assets: AssetMeta[] };
   version: Pick<AdVersion, 'id' | 'position' | 'layout' | 'size' | 'c1' | 'c2' | 'c3' | 'imageUrl'>;
@@ -133,46 +126,6 @@ export async function generateVersionImage(opts: {
       where: { id: version.id },
       data: { imagePrevUrl: version.imageUrl },
     });
-
-    if (simImageConfigured()) {
-      const sim = await executeAdGeneratorImage({
-        email: opts.ownerEmail,
-        prompt: `${prompt}\n\nBase image URL (for reference): ${version.imageUrl}`,
-        size: version.size,
-        model,
-        onThought: note,
-      });
-      const imageUrl = sim.ok ? sim.imageUrl : null;
-      const error = sim.ok ? (imageUrl ? null : 'Sim returned no image.') : (sim.error ?? 'Image generation failed.');
-      await prisma.adVersion.update({
-        where: { id: version.id },
-        data: {
-          imageUrl: imageUrl ?? version.imageUrl,
-          imagePrompt: prompt,
-          imageModel: sim.endpointId ?? 'sim-ad-generator',
-          imageError: error,
-        },
-      });
-      if (imageUrl) {
-        await logUsage({
-          ownerEmail: opts.ownerEmail,
-          projectId: project.id,
-          kind: 'image',
-          provider: 'sim',
-          model,
-          meta: {
-            versionId: version.id,
-            endpoint: sim.endpointId,
-            requestId: sim.requestId,
-            edit: true,
-            resolution,
-            via: 'sim-workflow',
-          },
-        });
-      }
-      return { ok: imageUrl !== null, imageUrl, prompt, error };
-    }
-
     const refs = [version.imageUrl];
     if (opts.referenceAssetId) {
       const extra = await uploadAssetToFal(opts.referenceAssetId);
@@ -232,45 +185,6 @@ export async function generateVersionImage(opts: {
   });
 
   note(`${label}: sending this prompt to ${modelLabel(model)} at ${resolution}.\n${prompt}`);
-
-  if (simImageConfigured()) {
-    const sim = await executeAdGeneratorImage({
-      email: opts.ownerEmail,
-      prompt,
-      size: version.size,
-      model,
-      onThought: note,
-    });
-    const imageUrl = sim.ok ? sim.imageUrl : null;
-    const error = sim.ok ? (imageUrl ? null : 'Sim returned no image.') : (sim.error ?? 'Image generation failed.');
-    note(imageUrl ? `${label}: the picture is ready (Sim).` : `${label}: the picture failed. ${error ?? ''}`);
-    await prisma.adVersion.update({
-      where: { id: version.id },
-      data: {
-        imageUrl,
-        imagePrompt: prompt,
-        imageModel: sim.endpointId ?? 'sim-ad-generator',
-        imageError: error,
-      },
-    });
-    if (imageUrl) {
-      await logUsage({
-        ownerEmail: opts.ownerEmail,
-        projectId: project.id,
-        kind: 'image',
-        provider: 'sim',
-        model,
-        meta: {
-          versionId: version.id,
-          endpoint: sim.endpointId,
-          requestId: sim.requestId,
-          via: 'sim-workflow',
-        },
-      });
-    }
-    return { ok: imageUrl !== null, imageUrl, prompt, error };
-  }
-
   const job = buildImageJob({ prompt, size: version.size, model, resolution, referenceImageUrls: refs.urls });
   const run = await runFalJob(job.endpoint, job.input, 180000, (update) => {
     if (update.logs.length > 0) note(`${label}: ${update.logs.join(' ')}`);
