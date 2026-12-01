@@ -1,9 +1,20 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import AgentCrumb from '@/components/AgentCrumb';
 import type { ProjectListItem } from '@/lib/types';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function subscribeNever(): () => void {
+  return () => {};
+}
+
+/** False on the server and while hydrating, true once the browser has taken over. */
+function useHydrated(): boolean {
+  return useSyncExternalStore(subscribeNever, () => true, () => false);
+}
 
 function dayKey(iso: string): string {
   const d = new Date(iso);
@@ -14,9 +25,16 @@ function dayKey(iso: string): string {
   return `${y}-${m}-${day}`;
 }
 
-function formatDay(iso: string): string {
+/**
+ * The server and the browser disagree on locale and time zone, so the first
+ * render uses a fixed UTC format that is identical on both sides; the viewer's
+ * own locale takes over right after hydration. A mismatch here made React
+ * re-render the whole page on the client.
+ */
+function formatDay(iso: string, local: boolean): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
+  if (!local) return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
@@ -30,6 +48,7 @@ function uniqueSorted(values: string[]): string[] {
 }
 
 export default function ProjectsHome({ projects }: { projects: ProjectListItem[] }) {
+  const hydrated = useHydrated();
   const [items] = useState(projects);
   const [dateFilter, setDateFilter] = useState('');
   const [stateFilter, setStateFilter] = useState<'all' | 'draft' | 'created'>('all');
@@ -158,7 +177,7 @@ export default function ProjectsHome({ projects }: { projects: ProjectListItem[]
             {filtersActive
               ? `${visible.length} of ${items.length} ad${items.length === 1 ? '' : 's'}`
               : `${items.length} ad${items.length === 1 ? '' : 's'}`}
-            {dateFilter !== '' ? ` · ${formatDay(`${dateFilter}T12:00:00`)}` : ''}
+            {dateFilter !== '' ? ` · ${formatDay(`${dateFilter}T12:00:00`, hydrated)}` : ''}
             {filtersActive && (
               <>
                 {' · '}
@@ -213,7 +232,7 @@ export default function ProjectsHome({ projects }: { projects: ProjectListItem[]
                       ? `${item.platform}${item.format ? ` · ${item.format}` : ''}${item.size ? ` · ${item.size.replace('x', '×')}` : ''}`
                       : `Draft · left on ${item.step <= 1 ? 'Brief' : item.step === 2 ? 'Platform' : 'Generate'}`}
                   </p>
-                  <p className="hint proj-card-date">Updated {formatDay(item.updatedAt)}</p>
+                  <p className="hint proj-card-date">Updated {formatDay(item.updatedAt, hydrated)}</p>
                   <div className="footer">
                     <Link href={`/project/${item.id}`} className="btn sm">
                       {created ? 'Open' : 'Continue'}

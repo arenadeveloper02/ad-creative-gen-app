@@ -21,9 +21,22 @@ export const metadata: Metadata = {
 /**
  * Marks the page as embedded when it runs inside an iframe (Arena). Runs before
  * first paint so the breadcrumb Arena already shows never flashes here.
+ *
+ * The observer puts the flag back if it is ever removed: when hydration falls
+ * back to a client render, React resets every attribute on <html>, which would
+ * bring the second breadcrumb back inside Arena.
  */
-const EMBEDDED_FLAG_SCRIPT =
-  "if (window.self !== window.top) document.documentElement.setAttribute('data-embedded', '');";
+const EMBEDDED_FLAG_SCRIPT = `(function () {
+  if (window.self === window.top) return;
+  var root = document.documentElement;
+  function mark() {
+    if (!root.hasAttribute('data-embedded')) root.setAttribute('data-embedded', '');
+  }
+  mark();
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(mark).observe(root, { attributes: true, attributeFilter: ['data-embedded'] });
+  }
+})();`;
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const emailId = await getArenaEmailId();
