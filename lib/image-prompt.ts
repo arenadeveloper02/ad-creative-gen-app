@@ -43,9 +43,9 @@ const TONE_NOTES: Record<string, string> = {
 
 const VARIANT_NOTES = [
   'close framing, eye-level camera',
-  'wider environmental framing, slight low angle',
-  'overhead or three-quarter view with a different setting',
-  'dramatic side light and a tighter crop',
+  'same scene and people as a campaign twin, slightly wider framing, same eye-level camera, same professional lighting',
+  'same campaign world, three-quarter view, same lighting family and colour grade as the lead shot',
+  'same campaign world, modest tighter crop, same lighting family and colour grade as the lead shot',
 ];
 
 /** The brief, platform, brand and layout turned into one precise image prompt. */
@@ -59,10 +59,11 @@ export function buildImagePrompt(input: ImagePromptInput): string {
   if (input.audience) lines.push(`Audience: ${input.audience}. Show working professionals, not a consumer lifestyle.`);
   lines.push(`Visual style: ${STYLE_NOTES[input.visualStyle] ?? input.visualStyle}.`);
   lines.push(`Mood: ${TONE_NOTES[input.tone] ?? input.tone}.`);
-  lines.push(`Brand colours ${input.c1}, ${input.c2}, and ${input.c3} are the professional palette. Keep them. If they read as blue, use a corporate navy or blue. If they read as red, use a strong brand red. Put that colour on the product interface, clothing accents, and graphic shapes so the ad looks like a finished B2B campaign. Do not flatten the whole room into one tint.`);
+  lines.push(`Brand colours ${input.c1}, ${input.c2}, and ${input.c3} are accents only — product UI, small clothing details, or graphic shapes. Keep skin, faces, clothes, cars, and the room in natural photographic colour. Do not wash, grade, or overlay the whole frame in purple, magenta, pink, violet, or any single brand tint.`);
+  lines.push('Colour grade must look like a real commercial photo: neutral white balance, clean daylight or soft office light, no neon haze, no colour gel, no duotone, no heavy Instagram filter.');
   lines.push(`Composition: ${layoutCopyNote(input.layout)}. ${VARIANT_NOTES[input.variant % VARIANT_NOTES.length]}.`);
-  if (input.variant >= 2) {
-    lines.push('This is another version in the same campaign as Version A and B. Keep the same format, aspect ratio, production quality, lighting family, scene world, and brand colour treatment. Change only the camera angle and framing so it still looks like the same ad set.');
+  if (input.variant >= 1) {
+    lines.push('This is another version in the same campaign as Version A. Match Version A quality: sharp focus, natural colours, same people, product, setting, and lighting family. Change only camera distance or angle slightly. Never introduce unusual colour casts.');
   }
   if (input.hasReferences) lines.push('Match the look, palette and art direction of the attached reference creatives the user chose for this ad.');
   if (input.hasLogo) {
