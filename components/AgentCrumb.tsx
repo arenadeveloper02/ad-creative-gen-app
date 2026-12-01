@@ -10,10 +10,9 @@ interface AgentCrumbProps {
 /**
  * Same breadcrumb line as the video agent, named for this ad agent.
  *
- * Inside Arena the host page already shows this trail, so CSS hides it there
- * (see `html[data-embedded]` in aurora.css). A back arrow with `backHref` moves
- * within this app and stays; one without it leaves the agent, which Arena's own
- * back button already does, so that whole row hides.
+ * Inside Arena the host page already has back + breadcrumb, so CSS hides this
+ * whole row there (see `html[data-embedded]` in aurora.css). Direct Vercel
+ * visits still get the trail and the in-app back arrow.
  */
 export default function AgentCrumb({ backHref }: AgentCrumbProps) {
   const router = useRouter();
