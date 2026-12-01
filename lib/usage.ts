@@ -51,6 +51,8 @@ export async function reportFalUsage(opts: { email: string; endpointId: string; 
     process.env.ARENA_USAGE_API_KEY?.trim() ||
     process.env.ARENA_ACCESS_CHECK_API_KEY?.trim() ||
     '';
+  // Same Generic Agents workspace as Arena Usage settings / ARENA_AD_WORKSPACE_ID on Vercel.
+  const workspaceId = process.env.ARENA_AD_WORKSPACE_ID?.trim() || '';
   const email = opts.email.trim();
   const endpointId = opts.endpointId.trim();
   const requestId = opts.requestId.trim();
@@ -70,7 +72,12 @@ export async function reportFalUsage(opts: { email: string; endpointId: string; 
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
-      body: JSON.stringify({ email, endpointId, requestId }),
+      body: JSON.stringify({
+        email,
+        endpointId,
+        requestId,
+        ...(workspaceId ? { workspaceId } : {}),
+      }),
       cache: 'no-store',
     });
     if (!res.ok) console.error(`[usage] Arena report failed: HTTP ${res.status}`);
