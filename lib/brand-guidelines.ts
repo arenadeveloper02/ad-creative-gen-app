@@ -1016,7 +1016,13 @@ export async function lookupBrandGuidelines(opts: {
     for (const d of docs) {
       parts.push(d.doc);
       for (const p of d.parts) {
-        const part: BrandAssetPart = { kind: p.kind, name: p.name, mimeType: p.mimeType, data: p.data, sourceUrl: d.doc.sourceUrl };
+        const part: BrandAssetPart = {
+          kind: p.kind,
+          name: p.name,
+          mimeType: p.mimeType,
+          data: Buffer.from(p.data),
+          sourceUrl: d.doc.sourceUrl,
+        };
         if (p.kind === 'logos') {
           const variant = classifyLogo(part, { hint: `brand kit ${p.name}`, zone: 'body' }, taken);
           taken.add(variant);

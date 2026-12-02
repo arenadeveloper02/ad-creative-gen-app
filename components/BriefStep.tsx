@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import HexColorField from '@/components/HexColorField';
+import { canExtractGuidelinesLocally, extractFromGuidelines } from '@/lib/extract-guidelines';
+import { MAX_DIRECT_UPLOAD_BYTES, MAX_GUIDELINE_BYTES } from '@/lib/limits';
 import { ASSET_KINDS, GOALS, type AssetKind } from '@/lib/platforms';
 import { readJson } from '@/lib/read-response';
 import type { AssetDTO, ProfileDTO, ProjectDTO } from '@/lib/types';
@@ -10,7 +12,7 @@ const FIELDS: { key: AssetKind; title: string; sub: string; accept: string; prom
   {
     key: 'guidelines',
     title: 'Brand guidelines',
-    sub: 'PDF, Word or PowerPoint — logos, fonts and creatives fill in automatically when found',
+    sub: 'PDF, Word or PowerPoint up to 50 MB — logos, fonts and creatives fill in automatically when found',
     accept: '.pdf,.doc,.docx,.ppt,.pptx,.txt',
     prompt: 'Click or drop guideline documents',
   },
@@ -384,6 +386,95 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
     setStatusKind('ok');
   }
 
+  function uploadLinkFields(form: FormData) {
+    if (project) form.set('projectId', project.id);
+    else if (linked) form.set('profileId', linked.id);
+  }
+
+  async function postUploadFile(kind: AssetKind, file: File): Promise<{ ok: true; data: UploadResult } | { ok: false; error: string }> {
+    const form = new FormData();
+    form.set('file', file);
+    form.set('kind', kind);
+    uploadLinkFields(form);
+    const res = await fetch('/api/upload', { method: 'POST', body: form });
+    const parsed = await readJson(res);
+    if (!parsed.ok) return parsed;
+    return { ok: true, data: parsed.data as UploadResult };
+  }
+
+  /**
+   * Large kits cannot POST through Vercel (HTTP 413 ~4.5 MB). Read the file in
+   * the browser, register a stub guidelines row, then upload only the small
+   * extracted logos / fonts / creatives.
+   */
+  async function uploadLargeGuidelines(file: File): Promise<{ ok: true; data: UploadResult } | { ok: false; error: string }> {
+    if (file.size > MAX_GUIDELINE_BYTES) {
+      return { ok: false, error: 'Brand guidelines must be under 50 MB.' };
+    }
+    if (!canExtractGuidelinesLocally(file.name, file.type || 'application/octet-stream')) {
+      return {
+        ok: false,
+        error:
+          'That file is too large for a direct upload. Use a PDF, DOCX or PPTX up to 50 MB, or keep the file under about 3.5 MB.',
+      };
+    }
+    setStatus(`Reading ${fmtSize(file.size)} brand guidelines on your device…`);
+    let parts: Awaited<ReturnType<typeof extractFromGuidelines>>;
+    try {
+      parts = await extractFromGuidelines(file.name, file.type || 'application/pdf', await file.arrayBuffer());
+    } catch {
+      return { ok: false, error: 'Could not read that brand guidelines file on your device. Try another PDF or use Fill with AI.' };
+    }
+
+    const stubRes = await fetch('/api/upload/guidelines-stub', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: file.name,
+        mimeType: file.type || 'application/pdf',
+        byteSize: file.size,
+        ...(project ? { projectId: project.id } : {}),
+        ...(linked && !project ? { profileId: linked.id } : {}),
+      }),
+    });
+    const stubParsed = await readJson(stubRes);
+    if (!stubParsed.ok) return stubParsed;
+    const stub = stubParsed.data as AssetDTO;
+    if (!stub || typeof stub.id !== 'string') {
+      return { ok: false, error: 'Could not save the brand guidelines entry.' };
+    }
+
+    const extracted: AssetDTO[] = [];
+    let skippedLarge = 0;
+    for (const part of parts) {
+      if (part.data.byteLength > MAX_DIRECT_UPLOAD_BYTES) {
+        skippedLarge += 1;
+        continue;
+      }
+      const partFile = new File([part.data.slice()], part.name, { type: part.mimeType });
+      const uploaded = await postUploadFile(part.kind, partFile);
+      if (!uploaded.ok) {
+        // Keep the stub + whatever we already pulled; surface the first hard failure.
+        if (extracted.length === 0) return uploaded;
+        break;
+      }
+      if (uploaded.data && typeof uploaded.data.id === 'string') {
+        const { extracted: nested, ...asset } = uploaded.data;
+        extracted.push(asset);
+        void nested;
+      }
+    }
+
+    if (extracted.length === 0 && skippedLarge > 0) {
+      return {
+        ok: false,
+        error: 'Guidelines noted, but every embedded image was still too large to upload. Add logos below manually.',
+      };
+    }
+
+    return { ok: true, data: { ...stub, extracted } };
+  }
+
   async function upload(kind: AssetKind, list: FileList | File[]) {
     setUploading(true);
     setStatus(kind === 'guidelines' ? 'Reading brand guidelines…' : '');
@@ -392,20 +483,22 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
     let extractedCount = 0;
     let failed = false;
     for (const file of [...list]) {
-      const form = new FormData();
-      form.set('file', file);
-      form.set('kind', kind);
-      if (project) form.set('projectId', project.id);
-      else if (linked) form.set('profileId', linked.id);
-      const res = await fetch('/api/upload', { method: 'POST', body: form });
-      const parsed = await readJson(res);
+      const useLocal =
+        kind === 'guidelines' && file.size > MAX_DIRECT_UPLOAD_BYTES;
+      if (!useLocal && file.size > MAX_DIRECT_UPLOAD_BYTES) {
+        failed = true;
+        setStatus(`"${file.name}" is too large (max about 3.5 MB for this file type).`);
+        setStatusKind('err');
+        break;
+      }
+      const parsed = useLocal ? await uploadLargeGuidelines(file) : await postUploadFile(kind, file);
       if (!parsed.ok) {
         failed = true;
         setStatus(parsed.error);
         setStatusKind('err');
         break;
       }
-      const data = parsed.data as UploadResult;
+      const data = parsed.data;
       if (data && typeof data.id === 'string') {
         const { extracted, ...asset } = data;
         added.push(asset);
