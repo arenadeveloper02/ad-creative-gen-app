@@ -1,15 +1,57 @@
+import { runFalJob, type FalRunResult } from '@/lib/fal';
 import { isRecord } from '@/lib/json';
 
 // Text copy goes through fal.ai as well, so the existing FAL_KEY is enough.
 export const LLM_ENDPOINT = 'fal-ai/any-llm';
 
-export function llmModel(): string {
-  const value = process.env.FAL_LLM_MODEL;
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : 'google/gemini-2.5-flash';
+/**
+ * Preferred order for Fill with AI / ad copy. If one model is retired or errors
+ * (e.g. OpenRouter 422), the next is tried automatically.
+ */
+export const LLM_MODEL_CHAIN = [
+  'google/gemini-2.5-flash-lite',
+  'anthropic/claude-sonnet-4.5',
+  'anthropic/claude-haiku-5.5',
+] as const;
+
+export function llmModelChain(): string[] {
+  const preferred = process.env.FAL_LLM_MODEL?.trim();
+  if (!preferred) return [...LLM_MODEL_CHAIN];
+  return [preferred, ...LLM_MODEL_CHAIN.filter((model) => model !== preferred)];
 }
 
-export function buildLlmInput(systemPrompt: string, prompt: string): Record<string, unknown> {
-  return { model: llmModel(), system_prompt: systemPrompt, prompt };
+/** First model in the chain (or FAL_LLM_MODEL). Prefer `runLlmJob` so fallbacks run. */
+export function llmModel(): string {
+  return llmModelChain()[0] ?? LLM_MODEL_CHAIN[0];
+}
+
+export function buildLlmInput(systemPrompt: string, prompt: string, model = llmModel()): Record<string, unknown> {
+  return { model, system_prompt: systemPrompt, prompt };
+}
+
+export type LlmRunResult = FalRunResult & { model: string };
+
+/** Tries Gemini Flash Lite → Claude Sonnet 4.5 → Claude Haiku 5.5 until one succeeds. */
+export async function runLlmJob(
+  systemPrompt: string,
+  prompt: string,
+  timeoutMs = 60000,
+): Promise<LlmRunResult> {
+  const models = llmModelChain();
+  let last: FalRunResult = {
+    ok: false,
+    output: null,
+    requestId: null,
+    endpointId: LLM_ENDPOINT,
+    error: 'No LLM model was tried.',
+  };
+  for (const model of models) {
+    const run = await runFalJob(LLM_ENDPOINT, buildLlmInput(systemPrompt, prompt, model), timeoutMs);
+    if (run.ok) return { ...run, model };
+    last = run;
+    console.error(`[llm] ${model} failed, trying next`, run.error ?? `HTTP failure`);
+  }
+  return { ...last, model: models[models.length - 1] ?? LLM_MODEL_CHAIN[0] };
 }
 
 // ---------------------------------------------------------------------------

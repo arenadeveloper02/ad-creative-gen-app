@@ -1,5 +1,4 @@
-import { buildLlmInput, LLM_ENDPOINT, llmModel } from '@/lib/fal-models';
-import { runFalJob } from '@/lib/fal';
+import { LLM_ENDPOINT, runLlmJob } from '@/lib/fal-models';
 import { extractFromGuidelines, type ExtractedPart } from '@/lib/extract-guidelines';
 import { cleanFileName, cleanHex, cleanHttpUrl, cleanText, svgIsUnsafe } from '@/lib/guard';
 import { isRecord } from '@/lib/json';
@@ -370,7 +369,7 @@ async function fetchBinary(url: string, accept: string, maxBytes: number): Promi
 
 async function askSite(brandName: string, product = ''): Promise<string | null> {
   const productLine = product ? `\nProduct or service: ${product}` : '';
-  const run = await runFalJob(LLM_ENDPOINT, buildLlmInput(SITE_SYSTEM, `Brand: ${brandName}${productLine}\nReturn the official website for this brand and this product.`), 30000);
+  const run = await runLlmJob(SITE_SYSTEM, `Brand: ${brandName}${productLine}\nReturn the official website for this brand and this product.`, 30000);
   if (!run.ok) return null;
   const text = findOutput(run.output);
   const parsed = text ? parseJsonObject(text) : null;
@@ -920,8 +919,8 @@ export async function lookupBrandGuidelines(opts: {
     }
   }
 
-  // 4. Gemini turns the hunt into guidelines.
-  const run = await runFalJob(LLM_ENDPOINT, buildLlmInput(GUIDE_SYSTEM, buildPrompt(brandName, hunt, site ?? siteQueue[0] ?? null, productHint)), 60000);
+  // 4. LLM turns the hunt into guidelines (Gemini → Claude Sonnet → Claude Haiku).
+  const run = await runLlmJob(GUIDE_SYSTEM, buildPrompt(brandName, hunt, site ?? siteQueue[0] ?? null, productHint), 60000);
   if (!run.ok) return { ok: false, error: run.error ?? 'The brand model failed.' };
   const text = findOutput(run.output);
   const parsed = text ? parseJsonObject(text) : null;
@@ -932,8 +931,8 @@ export async function lookupBrandGuidelines(opts: {
     projectId: opts.projectId ?? null,
     kind: 'text',
     provider: 'fal',
-    model: llmModel(),
-    meta: { endpoint: LLM_ENDPOINT, requestId: run.requestId, purpose: 'brand-guidelines', site },
+    model: run.model,
+    meta: { endpoint: LLM_ENDPOINT, requestId: run.requestId, purpose: 'brand-guidelines', site, model: run.model },
   });
   if (run.requestId) await reportFalUsage({ email: opts.ownerEmail, endpointId: run.endpointId, requestId: run.requestId });
 

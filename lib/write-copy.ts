@@ -1,6 +1,5 @@
 import type { AdProject } from '@prisma/client';
-import { buildLlmInput, LLM_ENDPOINT, llmModel } from '@/lib/fal-models';
-import { runFalJob } from '@/lib/fal';
+import { LLM_ENDPOINT, runLlmJob } from '@/lib/fal-models';
 import { isRecord } from '@/lib/json';
 import { logUsage, reportFalUsage } from '@/lib/usage';
 
@@ -84,9 +83,9 @@ export async function writeAdCopy(opts: {
   guidance?: string;
   ownerEmail: string;
 }): Promise<{ ok: true; lines: WrittenLine[] } | { ok: false; error: string }> {
-  const run = await runFalJob(
-    LLM_ENDPOINT,
-    buildLlmInput(SYSTEM, briefText(opts.project, opts.count, opts.currentHeadline, opts.guidance)),
+  const run = await runLlmJob(
+    SYSTEM,
+    briefText(opts.project, opts.count, opts.currentHeadline, opts.guidance),
     60000,
   );
   if (!run.ok) return { ok: false, error: run.error ?? 'The copy model failed.' };
@@ -99,8 +98,8 @@ export async function writeAdCopy(opts: {
     projectId: opts.project.id,
     kind: 'text',
     provider: 'fal',
-    model: llmModel(),
-    meta: { endpoint: LLM_ENDPOINT, requestId: run.requestId, count: opts.count },
+    model: run.model,
+    meta: { endpoint: LLM_ENDPOINT, requestId: run.requestId, count: opts.count, model: run.model },
   });
   if (run.requestId) {
     await reportFalUsage({ email: opts.ownerEmail, endpointId: run.endpointId, requestId: run.requestId });
