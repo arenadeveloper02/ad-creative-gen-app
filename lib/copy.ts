@@ -1,4 +1,4 @@
-import { LAYOUTS, BACKGROUNDS, sizeForFormat, type Background, type Layout } from '@/lib/platforms';
+import { LAYOUTS, sizeForFormat, type Background, type Layout } from '@/lib/platforms';
 
 export interface CopyInput {
   product: string;
@@ -56,7 +56,9 @@ export function draftVersion(input: CopyInput, index: number, format: string): V
     primary,
     cta: input.cta || 'Get started',
     layout: LAYOUTS[index % LAYOUTS.length],
-    bg: BACKGROUNDS[index % BACKGROUNDS.length],
+    // Always start on Photo. Rotating BACKGROUNDS made Version B default to
+    // "Brand tint" (gradient) and wash the picture in c1→c2.
+    bg: 'photo',
     size: sizeForFormat(format),
   };
 }
