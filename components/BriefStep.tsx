@@ -2,11 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import HexColorField from '@/components/HexColorField';
+import { upload as uploadToBlob } from '@vercel/blob/client';
+import { useOptionalArenaEmailId } from '@/components/arena-email-provider';
+import { guidelinesBlobPathname } from '@/lib/blob-guidelines';
 import { canExtractGuidelinesLocally, extractFromGuidelines } from '@/lib/extract-guidelines';
 import { MAX_DIRECT_UPLOAD_BYTES, MAX_GUIDELINE_BYTES } from '@/lib/limits';
 import { ASSET_KINDS, GOALS, type AssetKind } from '@/lib/platforms';
 import { readJson } from '@/lib/read-response';
 import type { AssetDTO, ProfileDTO, ProjectDTO } from '@/lib/types';
+
+/** Same fallback as server `OPEN_OWNER_EMAIL` when Arena email is missing. */
+const OPEN_OWNER_EMAIL = 'open@local';
 
 const FIELDS: { key: AssetKind; title: string; sub: string; accept: string; prompt: string }[] = [
   {
@@ -110,6 +116,7 @@ function AssetThumb({ file, dark = false }: { file: AssetDTO; dark?: boolean }) 
 }
 
 export default function BriefStep({ project, profiles, saving, error, part, onContinue, onDraft, onProfiles, onBack, onGenerate, children }: BriefStepProps) {
+  const ownerEmail = useOptionalArenaEmailId() ?? OPEN_OWNER_EMAIL;
   const [description, setDescription] = useState(project?.description ?? '');
   const [sceneNote, setSceneNote] = useState(project?.sceneNote ?? '');
   const [goal, setGoal] = useState(project?.goal ?? 'Awareness');
@@ -402,15 +409,8 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
     return { ok: true, data: parsed.data as UploadResult };
   }
 
-  /**
-   * Large kits cannot POST through Vercel (HTTP 413 ~4.5 MB). Read the file in
-   * the browser, register a stub guidelines row, then upload only the small
-   * extracted logos / fonts / creatives.
-   */
-  async function uploadLargeGuidelines(file: File): Promise<{ ok: true; data: UploadResult } | { ok: false; error: string }> {
-    if (file.size > MAX_GUIDELINE_BYTES) {
-      return { ok: false, error: 'Brand guidelines must be under 100 MB.' };
-    }
+  /** Fallback when Blob is unavailable: extract in the browser, upload small parts only. */
+  async function uploadLargeGuidelinesLocally(file: File): Promise<{ ok: true; data: UploadResult } | { ok: false; error: string }> {
     if (!canExtractGuidelinesLocally(file.name, file.type || 'application/octet-stream')) {
       return {
         ok: false,
@@ -454,7 +454,6 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
       const partFile = new File([part.data.slice()], part.name, { type: part.mimeType });
       const uploaded = await postUploadFile(part.kind, partFile);
       if (!uploaded.ok) {
-        // Keep the stub + whatever we already pulled; surface the first hard failure.
         if (extracted.length === 0) return uploaded;
         break;
       }
@@ -473,6 +472,62 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
     }
 
     return { ok: true, data: { ...stub, extracted } };
+  }
+
+  /**
+   * Large kits: browser → private Vercel Blob (no 413), server extracts, Blob deleted.
+   * Falls back to on-device extract if Blob is not configured.
+   */
+  async function uploadLargeGuidelines(file: File): Promise<{ ok: true; data: UploadResult } | { ok: false; error: string }> {
+    if (file.size > MAX_GUIDELINE_BYTES) {
+      return { ok: false, error: 'Brand guidelines must be under 100 MB.' };
+    }
+    if (!canExtractGuidelinesLocally(file.name, file.type || 'application/octet-stream')) {
+      return {
+        ok: false,
+        error:
+          'That file is too large for a direct upload. Use a PDF, DOCX or PPTX up to 100 MB, or keep the file under about 3.5 MB.',
+      };
+    }
+
+    setStatus(`Uploading ${fmtSize(file.size)} brand guidelines…`);
+    try {
+      const blob = await uploadToBlob(guidelinesBlobPathname(ownerEmail, file.name), file, {
+        access: 'private',
+        handleUploadUrl: '/api/blob/upload',
+        multipart: true,
+        contentType: file.type || 'application/pdf',
+        onUploadProgress: ({ percentage }) => {
+          const pct = Math.max(0, Math.min(100, Math.round(percentage)));
+          setStatus(`Uploading brand guidelines… ${pct}%`);
+        },
+      });
+
+      setStatus('Processing brand guidelines…');
+      const res = await fetch('/api/upload/guidelines-from-blob', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: blob.url,
+          pathname: blob.pathname,
+          name: file.name,
+          mimeType: file.type || 'application/pdf',
+          byteSize: file.size,
+          ...(project ? { projectId: project.id } : {}),
+          ...(linked && !project ? { profileId: linked.id } : {}),
+        }),
+      });
+      const parsed = await readJson(res);
+      if (!parsed.ok) return parsed;
+      const data = parsed.data as UploadResult;
+      if (!data || typeof data.id !== 'string') {
+        return { ok: false, error: 'Could not save the brand guidelines entry.' };
+      }
+      return { ok: true, data };
+    } catch {
+      // Blob store missing / token missing / network — keep the older path working.
+      return uploadLargeGuidelinesLocally(file);
+    }
   }
 
   async function upload(kind: AssetKind, list: FileList | File[]) {
