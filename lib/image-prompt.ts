@@ -59,11 +59,23 @@ export function buildImagePrompt(input: ImagePromptInput): string {
   if (input.audience) lines.push(`Audience: ${input.audience}. Show working professionals, not a consumer lifestyle.`);
   lines.push(`Visual style: ${STYLE_NOTES[input.visualStyle] ?? input.visualStyle}.`);
   lines.push(`Mood: ${TONE_NOTES[input.tone] ?? input.tone}.`);
-  lines.push(`Brand colours ${input.c1}, ${input.c2}, and ${input.c3} are accents only — product UI, small clothing details, or graphic shapes. Keep skin, faces, clothes, cars, and the room in natural photographic colour. Do not wash, grade, or overlay the whole frame in purple, magenta, pink, violet, or any single brand tint.`);
-  lines.push('Colour grade must look like a real commercial photo: neutral white balance, clean daylight or soft office light, no neon haze, no colour gel, no duotone, no heavy Instagram filter.');
+  // Brand hexes are for tiny accents only. Listing them made Version B wash the
+  // whole background in a brand tint — keep the grade photographic for every version.
+  if (input.variant >= 1) {
+    lines.push(
+      'Do not use brand palette as a background wash, colour grade, gel, haze, or overlay. Background, walls, sky, floors, and ambient light must stay natural photographic colour — same white balance as a real commercial photo. Brand colours may appear only on tiny product UI chips or small props, never as a scene tint.',
+    );
+  } else {
+    lines.push(
+      `Brand colours ${input.c1}, ${input.c2}, and ${input.c3} are accents only — product UI, small clothing details, or graphic shapes. Keep skin, faces, clothes, cars, and the room in natural photographic colour. Do not wash, grade, or overlay the whole frame in purple, magenta, pink, violet, or any single brand tint.`,
+    );
+  }
+  lines.push('Colour grade must look like a real commercial photo: neutral white balance, clean daylight or soft office light, no neon haze, no colour gel, no duotone, no heavy Instagram filter, no brand-coloured atmosphere.');
   lines.push(`Composition: ${layoutCopyNote(input.layout)}. ${VARIANT_NOTES[input.variant % VARIANT_NOTES.length]}.`);
   if (input.variant >= 1) {
-    lines.push('This is another version in the same campaign as Version A. Match Version A quality: sharp focus, natural colours, same people, product, setting, and lighting family. Change only camera distance or angle slightly. Never introduce unusual colour casts.');
+    lines.push(
+      'This is another version in the same campaign as Version A. Match Version A quality: sharp focus, natural colours, same people, product, setting, and lighting family. Change only camera distance or angle slightly. Never introduce unusual colour casts or a brand-tinted background.',
+    );
   }
   if (input.hasReferences) lines.push('Match the look, palette and art direction of the attached reference creatives the user chose for this ad.');
   if (input.hasLogo) {
