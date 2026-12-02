@@ -12,7 +12,7 @@ const FIELDS: { key: AssetKind; title: string; sub: string; accept: string; prom
   {
     key: 'guidelines',
     title: 'Brand guidelines',
-    sub: 'PDF, Word or PowerPoint up to 50 MB — logos, fonts and creatives fill in automatically when found',
+    sub: 'PDF, Word or PowerPoint up to 100 MB — logos, fonts and creatives fill in automatically when found',
     accept: '.pdf,.doc,.docx,.ppt,.pptx,.txt',
     prompt: 'Click or drop guideline documents',
   },
@@ -409,13 +409,13 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
    */
   async function uploadLargeGuidelines(file: File): Promise<{ ok: true; data: UploadResult } | { ok: false; error: string }> {
     if (file.size > MAX_GUIDELINE_BYTES) {
-      return { ok: false, error: 'Brand guidelines must be under 50 MB.' };
+      return { ok: false, error: 'Brand guidelines must be under 100 MB.' };
     }
     if (!canExtractGuidelinesLocally(file.name, file.type || 'application/octet-stream')) {
       return {
         ok: false,
         error:
-          'That file is too large for a direct upload. Use a PDF, DOCX or PPTX up to 50 MB, or keep the file under about 3.5 MB.',
+          'That file is too large for a direct upload. Use a PDF, DOCX or PPTX up to 100 MB, or keep the file under about 3.5 MB.',
       };
     }
     setStatus(`Reading ${fmtSize(file.size)} brand guidelines on your device…`);

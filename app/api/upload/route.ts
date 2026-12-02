@@ -46,7 +46,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json(
       {
         error:
-          'File is too large for a direct upload (max about 3.5 MB). For brand guidelines, use a PDF/DOCX/PPTX up to 50 MB — large kits are read on your device first.',
+          'File is too large for a direct upload (max about 3.5 MB). For brand guidelines, use a PDF/DOCX/PPTX up to 100 MB — large kits are read on your device first.',
       },
       { status: 400 },
     );

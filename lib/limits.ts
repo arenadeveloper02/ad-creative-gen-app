@@ -14,5 +14,5 @@ export const MAX_DIRECT_UPLOAD_BYTES = 3.5 * 1024 * 1024;
  * Large brand PDFs / decks are read on the user's device; only extracted
  * logos/fonts/creatives are posted to the server.
  */
-export const MAX_GUIDELINE_BYTES = 50 * 1024 * 1024;
+export const MAX_GUIDELINE_BYTES = 100 * 1024 * 1024;
 export const MAX_VERSIONS = 8;

@@ -24,7 +24,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   const byteSize = typeof body.byteSize === 'number' ? body.byteSize : Number(body.byteSize);
   if (!name) return NextResponse.json({ error: 'File name is required.' }, { status: 400 });
   if (!Number.isFinite(byteSize) || byteSize <= 0 || byteSize > MAX_GUIDELINE_BYTES) {
-    return NextResponse.json({ error: 'Brand guidelines must be under 50 MB.' }, { status: 400 });
+    return NextResponse.json({ error: 'Brand guidelines must be under 100 MB.' }, { status: 400 });
   }
   if (!mimeAllowed('guidelines', mimeType) && mimeType !== 'application/zip') {
     return NextResponse.json({ error: 'That file type is not allowed here.' }, { status: 400 });
