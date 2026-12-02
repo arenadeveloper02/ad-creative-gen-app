@@ -409,6 +409,14 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
     return { ok: true, data: parsed.data as UploadResult };
   }
 
+  /** Drop extracted byte buffers so the GC can reclaim RAM after each part uploads. */
+  function releaseExtractedParts(parts: { data: Uint8Array }[]) {
+    for (const part of parts) {
+      part.data = new Uint8Array(0);
+    }
+    parts.length = 0;
+  }
+
   /** Fallback when Blob is unavailable: extract in the browser, upload small parts only. */
   async function uploadLargeGuidelinesLocally(file: File): Promise<{ ok: true; data: UploadResult } | { ok: false; error: string }> {
     if (!canExtractGuidelinesLocally(file.name, file.type || 'application/octet-stream')) {
@@ -418,50 +426,69 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
           'That file is too large for a direct upload. Use a PDF, DOCX or PPTX up to 100 MB, or keep the file under about 3.5 MB.',
       };
     }
-    setStatus(`Reading ${fmtSize(file.size)} brand guidelines on your device…`);
-    let parts: Awaited<ReturnType<typeof extractFromGuidelines>>;
+    const fileName = file.name;
+    const fileMime = file.type || 'application/pdf';
+    const fileSize = file.size;
+    setStatus(`Reading ${fmtSize(fileSize)} brand guidelines on your device…`);
+    let parts: Awaited<ReturnType<typeof extractFromGuidelines>> = [];
+    let raw: ArrayBuffer | null = null;
     try {
-      parts = await extractFromGuidelines(file.name, file.type || 'application/pdf', await file.arrayBuffer());
+      raw = await file.arrayBuffer();
+      parts = await extractFromGuidelines(fileName, fileMime, raw);
     } catch {
+      raw = null;
       return { ok: false, error: 'Could not read that brand guidelines file on your device. Try another PDF or use Fill with AI.' };
+    } finally {
+      // Full PDF bytes are no longer needed once parts exist (or on failure).
+      raw = null;
     }
 
     const stubRes = await fetch('/api/upload/guidelines-stub', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: file.name,
-        mimeType: file.type || 'application/pdf',
-        byteSize: file.size,
+        name: fileName,
+        mimeType: fileMime,
+        byteSize: fileSize,
         ...(project ? { projectId: project.id } : {}),
         ...(linked && !project ? { profileId: linked.id } : {}),
       }),
     });
     const stubParsed = await readJson(stubRes);
-    if (!stubParsed.ok) return stubParsed;
+    if (!stubParsed.ok) {
+      releaseExtractedParts(parts);
+      return stubParsed;
+    }
     const stub = stubParsed.data as AssetDTO;
     if (!stub || typeof stub.id !== 'string') {
+      releaseExtractedParts(parts);
       return { ok: false, error: 'Could not save the brand guidelines entry.' };
     }
 
     const extracted: AssetDTO[] = [];
     let skippedLarge = 0;
-    for (const part of parts) {
-      if (part.data.byteLength > MAX_DIRECT_UPLOAD_BYTES) {
-        skippedLarge += 1;
-        continue;
+    try {
+      for (const part of parts) {
+        if (part.data.byteLength > MAX_DIRECT_UPLOAD_BYTES) {
+          skippedLarge += 1;
+          part.data = new Uint8Array(0);
+          continue;
+        }
+        const partFile = new File([part.data.slice()], part.name, { type: part.mimeType });
+        part.data = new Uint8Array(0);
+        const uploaded = await postUploadFile(part.kind, partFile);
+        if (!uploaded.ok) {
+          if (extracted.length === 0) return uploaded;
+          break;
+        }
+        if (uploaded.data && typeof uploaded.data.id === 'string') {
+          const { extracted: nested, ...asset } = uploaded.data;
+          extracted.push(asset);
+          void nested;
+        }
       }
-      const partFile = new File([part.data.slice()], part.name, { type: part.mimeType });
-      const uploaded = await postUploadFile(part.kind, partFile);
-      if (!uploaded.ok) {
-        if (extracted.length === 0) return uploaded;
-        break;
-      }
-      if (uploaded.data && typeof uploaded.data.id === 'string') {
-        const { extracted: nested, ...asset } = uploaded.data;
-        extracted.push(asset);
-        void nested;
-      }
+    } finally {
+      releaseExtractedParts(parts);
     }
 
     if (extracted.length === 0 && skippedLarge > 0) {
@@ -490,13 +517,18 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
       };
     }
 
-    setStatus(`Uploading ${fmtSize(file.size)} brand guidelines…`);
+    // Copy metadata only — after Blob accepts the body we drop the File reference.
+    const fileName = file.name;
+    const fileMime = file.type || 'application/pdf';
+    const fileSize = file.size;
+
+    setStatus(`Uploading ${fmtSize(fileSize)} brand guidelines…`);
     try {
-      const blob = await uploadToBlob(guidelinesBlobPathname(ownerEmail, file.name), file, {
+      const blob = await uploadToBlob(guidelinesBlobPathname(ownerEmail, fileName), file, {
         access: 'private',
         handleUploadUrl: '/api/blob/upload',
         multipart: true,
-        contentType: file.type || 'application/pdf',
+        contentType: fileMime,
         onUploadProgress: ({ percentage }) => {
           const pct = Math.max(0, Math.min(100, Math.round(percentage)));
           setStatus(`Uploading brand guidelines… ${pct}%`);
@@ -510,9 +542,9 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
         body: JSON.stringify({
           url: blob.url,
           pathname: blob.pathname,
-          name: file.name,
-          mimeType: file.type || 'application/pdf',
-          byteSize: file.size,
+          name: fileName,
+          mimeType: fileMime,
+          byteSize: fileSize,
           ...(project ? { projectId: project.id } : {}),
           ...(linked && !project ? { profileId: linked.id } : {}),
         }),
@@ -530,70 +562,77 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
     }
   }
 
-  async function upload(kind: AssetKind, list: FileList | File[]) {
+  async function upload(kind: AssetKind, files: File[]) {
     setUploading(true);
     setStatus(kind === 'guidelines' ? 'Reading brand guidelines…' : '');
     setStatusKind('');
     const added: AssetDTO[] = [];
     let extractedCount = 0;
     let failed = false;
-    for (const file of [...list]) {
-      const useLocal =
-        kind === 'guidelines' && file.size > MAX_DIRECT_UPLOAD_BYTES;
-      if (!useLocal && file.size > MAX_DIRECT_UPLOAD_BYTES) {
-        failed = true;
-        setStatus(`"${file.name}" is too large (max about 3.5 MB for this file type).`);
-        setStatusKind('err');
-        break;
-      }
-      const parsed = useLocal ? await uploadLargeGuidelines(file) : await postUploadFile(kind, file);
-      if (!parsed.ok) {
-        failed = true;
-        setStatus(parsed.error);
-        setStatusKind('err');
-        break;
-      }
-      const data = parsed.data;
-      if (data && typeof data.id === 'string') {
-        const { extracted, ...asset } = data;
-        added.push(asset);
-        if (Array.isArray(extracted)) {
-          for (const part of extracted) {
-            if (part && typeof part.id === 'string') {
-              added.push(part);
-              extractedCount += 1;
+    try {
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        if (!file) continue;
+        const useBlobOrLocal = kind === 'guidelines' && file.size > MAX_DIRECT_UPLOAD_BYTES;
+        if (!useBlobOrLocal && file.size > MAX_DIRECT_UPLOAD_BYTES) {
+          failed = true;
+          setStatus(`"${file.name}" is too large (max about 3.5 MB for this file type).`);
+          setStatusKind('err');
+          break;
+        }
+        const parsed = useBlobOrLocal ? await uploadLargeGuidelines(file) : await postUploadFile(kind, file);
+        // Release this File as soon as its upload path finishes so RAM can drop.
+        files[i] = undefined as unknown as File;
+        if (!parsed.ok) {
+          failed = true;
+          setStatus(parsed.error);
+          setStatusKind('err');
+          break;
+        }
+        const data = parsed.data;
+        if (data && typeof data.id === 'string') {
+          const { extracted, ...asset } = data;
+          added.push(asset);
+          if (Array.isArray(extracted)) {
+            for (const part of extracted) {
+              if (part && typeof part.id === 'string') {
+                added.push(part);
+                extractedCount += 1;
+              }
             }
           }
         }
       }
-    }
-    if (added.length) {
-      setAssets((current) => {
-        const next = [...current, ...added];
-        setRenderAssetIds((picked) => {
-          const merged = [...picked];
-          for (const item of added) {
-            if (item.kind === 'guidelines') continue;
-            if (merged.includes(item.id)) continue;
-            if (item.kind === 'logos' && merged.some((id) => next.some((a) => a.id === id && a.kind === 'logos'))) continue;
-            if (item.kind === 'refs' && merged.filter((id) => next.some((a) => a.id === id && a.kind === 'refs')).length >= 3) continue;
-            merged.push(item.id);
-          }
-          return merged;
+      if (added.length) {
+        setAssets((current) => {
+          const next = [...current, ...added];
+          setRenderAssetIds((picked) => {
+            const merged = [...picked];
+            for (const item of added) {
+              if (item.kind === 'guidelines') continue;
+              if (merged.includes(item.id)) continue;
+              if (item.kind === 'logos' && merged.some((id) => next.some((a) => a.id === id && a.kind === 'logos'))) continue;
+              if (item.kind === 'refs' && merged.filter((id) => next.some((a) => a.id === id && a.kind === 'refs')).length >= 3) continue;
+              merged.push(item.id);
+            }
+            return merged;
+          });
+          return next;
         });
-        return next;
-      });
-    }
-    if (kind === 'guidelines' && !failed) {
-      if (extractedCount > 0) {
-        setStatus(`Guidelines saved. Prefilling ${extractedCount} logo, font or creative file${extractedCount === 1 ? '' : 's'} — you can still edit them.`);
-        setStatusKind('ok');
-      } else {
-        setStatus('Guidelines saved. No embedded logos, fonts or creatives found — add them below if you have them.');
-        setStatusKind('ok');
       }
+      if (kind === 'guidelines' && !failed) {
+        if (extractedCount > 0) {
+          setStatus(`Guidelines saved. Prefilling ${extractedCount} logo, font or creative file${extractedCount === 1 ? '' : 's'} — you can still edit them.`);
+          setStatusKind('ok');
+        } else {
+          setStatus('Guidelines saved. No embedded logos, fonts or creatives found — add them below if you have them.');
+          setStatusKind('ok');
+        }
+      }
+    } finally {
+      files.length = 0;
+      setUploading(false);
     }
-    setUploading(false);
   }
 
   async function removeAsset(id: string) {
@@ -913,8 +952,11 @@ export default function BriefStep({ project, profiles, saving, error, part, onCo
                       accept={field.accept}
                       hidden
                       onChange={(e) => {
-                        if (e.target.files) void upload(field.key, e.target.files);
+                        // Snapshot files first, then clear the input so the live FileList
+                        // is not emptied mid-upload and browser memory can release sooner.
+                        const picked = e.target.files ? Array.from(e.target.files) : [];
                         e.target.value = '';
+                        if (picked.length) void upload(field.key, picked);
                       }}
                     />
                   </label>
