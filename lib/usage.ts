@@ -37,8 +37,12 @@ export async function logUsage(opts: {
   }
 }
 
-/** Same Sim usage endpoint Video Gen uses for video — Ad Gen posts Fal image jobs here. */
-const DEFAULT_ARENA_USAGE_URL = 'https://agent.thearena.ai/api/usage/ad-agent';
+/**
+ * TEMP (Dev tester): hardcode Dev Sim usage. Prod Vercel env is ignored for
+ * this path until we switch back to agent.thearena.ai + prod INTERNAL_API_SECRET.
+ */
+const DEFAULT_ARENA_USAGE_URL = 'https://dev-agent.thearena.ai/api/usage/ad-agent';
+const DEFAULT_ARENA_USAGE_API_KEY = 'ysqgclxrcibfjhpegzckjvudrnnyjyjn';
 
 /**
  * Reports a finished Fal request to Sim so the real Fal price and the 1.5x
@@ -46,11 +50,8 @@ const DEFAULT_ARENA_USAGE_URL = 'https://agent.thearena.ai/api/usage/ad-agent';
  * A missing key or a failed report never fails the ad.
  */
 export async function reportFalUsage(opts: { email: string; endpointId: string; requestId: string }): Promise<void> {
-  const url = process.env.ARENA_USAGE_URL?.trim() || DEFAULT_ARENA_USAGE_URL;
-  const apiKey =
-    process.env.ARENA_USAGE_API_KEY?.trim() ||
-    process.env.ARENA_ACCESS_CHECK_API_KEY?.trim() ||
-    '';
+  const url = DEFAULT_ARENA_USAGE_URL;
+  const apiKey = DEFAULT_ARENA_USAGE_API_KEY;
   // From Vercel env — Sim also resolves these from the Ad Creative chat if omitted.
   const workspaceId = process.env.ARENA_AD_WORKSPACE_ID?.trim() || '';
   const workflowId = process.env.ARENA_AD_WORKFLOW_ID?.trim() || '';
