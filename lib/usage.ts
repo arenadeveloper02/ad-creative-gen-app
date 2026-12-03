@@ -68,9 +68,9 @@ export async function reportFalUsage(opts: { email: string; endpointId: string; 
 async function reportFalUsageOnce(opts: { email: string; endpointId: string; requestId: string }): Promise<void> {
   const url = DEFAULT_ARENA_USAGE_URL;
   const apiKey = DEFAULT_ARENA_USAGE_API_KEY;
-  // From Vercel env — Sim also resolves these from the Ad Creative chat if omitted.
-  const workspaceId = process.env.ARENA_AD_WORKSPACE_ID?.trim() || '';
-  const workflowId = process.env.ARENA_AD_WORKFLOW_ID?.trim() || '';
+  // TEMP Dev tester: never forward prod ARENA_AD_WORKSPACE_ID / ARENA_AD_WORKFLOW_ID.
+  // Those ids are not on Dev Sim and every report 500s (By Agent stays stuck at a few runs).
+  // Omit them so Dev resolves attribution from the Ad Creative chat row.
   const email = opts.email.trim();
   const endpointId = opts.endpointId.trim();
   const requestId = opts.requestId.trim();
@@ -91,8 +91,6 @@ async function reportFalUsageOnce(opts: { email: string; endpointId: string; req
     email,
     endpointId,
     requestId,
-    ...(workspaceId ? { workspaceId } : {}),
-    ...(workflowId ? { workflowId } : {}),
   });
 
   for (let attempt = 1; attempt <= 3; attempt += 1) {
