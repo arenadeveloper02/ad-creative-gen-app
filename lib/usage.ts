@@ -46,10 +46,26 @@ const DEFAULT_ARENA_USAGE_API_KEY = 'ysqgclxrcibfjhpegzckjvudrnnyjyjn';
 
 /**
  * Reports a finished Fal request to Sim so the real Fal price and the 1.5x
- * block cost are written to usage_log. Called on every new / regenerated image.
- * A missing key or a failed report never fails the ad.
+ * block cost are written to usage_log. Called on every new / regenerated image
+ * (A/B, append more versions, refresh, edit). A missing key or a failed report
+ * never fails the ad.
+ *
+ * Multi-version generates run Fal in parallel; Sim writes are serialized and
+ * retried so one version's report cannot race another and drop credits.
  */
+let reportQueue: Promise<void> = Promise.resolve();
+
 export async function reportFalUsage(opts: { email: string; endpointId: string; requestId: string }): Promise<void> {
+  const run = () => reportFalUsageOnce(opts);
+  const queued = reportQueue.then(run, run);
+  reportQueue = queued.then(
+    () => undefined,
+    () => undefined,
+  );
+  await queued;
+}
+
+async function reportFalUsageOnce(opts: { email: string; endpointId: string; requestId: string }): Promise<void> {
   const url = DEFAULT_ARENA_USAGE_URL;
   const apiKey = DEFAULT_ARENA_USAGE_API_KEY;
   // From Vercel env — Sim also resolves these from the Ad Creative chat if omitted.
@@ -70,21 +86,37 @@ export async function reportFalUsage(opts: { email: string; endpointId: string; 
     console.error('[usage] Arena report skipped: ARENA_USAGE_API_KEY is missing');
     return;
   }
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
-      body: JSON.stringify({
-        email,
-        endpointId,
+
+  const body = JSON.stringify({
+    email,
+    endpointId,
+    requestId,
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(workflowId ? { workflowId } : {}),
+  });
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+        body,
+        cache: 'no-store',
+      });
+      if (res.ok) return;
+      const detail = (await res.text().catch(() => '')).slice(0, 300);
+      console.error(`[usage] Arena report failed: HTTP ${res.status} (attempt ${attempt}/3)`, {
         requestId,
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(workflowId ? { workflowId } : {}),
-      }),
-      cache: 'no-store',
-    });
-    if (!res.ok) console.error(`[usage] Arena report failed: HTTP ${res.status}`);
-  } catch (err) {
-    console.error('[usage] Arena report failed', err instanceof Error ? err.message : err);
+        endpointId,
+        detail,
+      });
+      if (res.status === 401 || res.status === 404) return;
+    } catch (err) {
+      console.error(
+        `[usage] Arena report failed (attempt ${attempt}/3)`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
   }
 }
