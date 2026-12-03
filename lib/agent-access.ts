@@ -1,8 +1,11 @@
 import { getArenaEmailId } from '@/lib/arena-email';
 
-/** TEMP (Dev tester): hardcode Dev Sim allowlist check. Switch back to prod after. */
-const SIM_USAGE_URL = 'https://dev-agent.thearena.ai/api/usage/ad-agent';
-const SIM_USAGE_API_KEY = 'ysqgclxrcibfjhpegzckjvudrnnyjyjn';
+const SIM_USAGE_URL =
+  process.env.ARENA_USAGE_URL?.trim() || 'https://agent.thearena.ai/api/usage/ad-agent';
+const SIM_USAGE_API_KEY =
+  process.env.ARENA_ACCESS_CHECK_API_KEY?.trim() ||
+  process.env.ARENA_USAGE_API_KEY?.trim() ||
+  '';
 
 /**
  * Same allow-list as Video Gen / ABM (`chat.allowed_emails` on the Ad Creative
