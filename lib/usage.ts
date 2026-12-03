@@ -103,19 +103,24 @@ async function reportFalUsageOnce(opts: { email: string; endpointId: string; req
         body,
         cache: 'no-store',
       });
-      if (res.ok) return;
+      if (res.ok) {
+        console.info('[usage] Arena report ok', { url, requestId, endpointId, attempt });
+        return;
+      }
       const detail = (await res.text().catch(() => '')).slice(0, 300);
       console.error(`[usage] Arena report failed: HTTP ${res.status} (attempt ${attempt}/3)`, {
+        url,
         requestId,
         endpointId,
         detail,
       });
       if (res.status === 401 || res.status === 404) return;
     } catch (err) {
-      console.error(
-        `[usage] Arena report failed (attempt ${attempt}/3)`,
-        err instanceof Error ? err.message : err,
-      );
+      console.error(`[usage] Arena report failed (attempt ${attempt}/3)`, {
+        url,
+        requestId,
+        error: err instanceof Error ? err.message : err,
+      });
     }
     if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
   }
